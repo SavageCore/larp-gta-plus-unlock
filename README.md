@@ -91,6 +91,12 @@ the DLL and the checksum file.
   the runner's `mods` folder is the supported install.
 - Unsigned. Use at your own risk. Not affiliated with Rockstar Games or skuza.
 
+## Credits
+
+The GTA+ unlock implementation is by [BingYanchi](https://github.com/BingYanchi), as
+contributed in [skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582#issuecomment-7742037727).
+This repository packages it as a standalone DLL with a CI-built release.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -33,6 +33,11 @@ In Git Bash or WSL with `sha256sum`: `sha256sum -c gta_plus_unlock.dll.sha256`
 
 The DLL is unsigned, so Windows SmartScreen may warn; the hash is the check.
 
+## Credits
+
+GTA+ unlock implementation by [BingYanchi](https://github.com/BingYanchi), as contributed in
+[skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582#issuecomment-7742037727).
+
 ## Notes
 
 - Only the supported original title build is patched: both function entries are checked before anything is written, and any other build is refused.
