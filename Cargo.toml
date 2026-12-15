@@ -1,0 +1,17 @@
+[package]
+name = "gta-plus-unlock"
+version = "0.1.0"
+edition = "2024"
+description = "Standalone native mod that unlocks local GTA+ membership in the supported title build"
+license = "MIT"
+publish = false
+
+[lib]
+name = "gta_plus_unlock"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

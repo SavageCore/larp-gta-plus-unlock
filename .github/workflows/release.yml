@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  dll:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package and checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item target/release/gta_plus_unlock.dll dist/
+          $hash = (Get-FileHash dist/gta_plus_unlock.dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  gta_plus_unlock.dll" | Set-Content dist/gta_plus_unlock.dll.sha256 -Encoding ascii -NoNewline
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            dist/gta_plus_unlock.dll `
+            dist/gta_plus_unlock.dll.sha256 `
+            --title "GTA+ Unlock ${{ github.ref_name }}" `
+            --notes-file .github/release-notes.md `
+            --verify-tag
