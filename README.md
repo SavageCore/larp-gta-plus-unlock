@@ -1,8 +1,10 @@
 # GTA+ Unlock
 
-A standalone native mod for VIctory/LARP-based runners (VODKA, LarpCity and other forks) that
-makes the title's local GTA+ membership checks report an active membership. It is a DLL:
-the runner loads every `.dll` and `.asi` in its `mods` folder before the title starts.
+A standalone native mod for the title that makes its local GTA+ membership checks report
+an active membership. It is a DLL and works on the title's own code in memory, so it does
+not depend on the runner that launched the game: VODKA, LarpCity,
+[Kelvaroq](https://github.com/fablinoo/kelvaroq) and other runners all work, as does any
+loader that puts the DLL in the game process.
 
 This is the standalone form of the GTA+ Unlock option from
 [skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582), so it can be used
@@ -88,7 +90,7 @@ the DLL and the checksum file.
 
 - Local and in-memory only: it does not save anything or grant account entitlements.
 - It works wherever a DLL can be loaded into the process that maps the supported image;
-  the runner's `mods` folder is the supported install.
+  a runner's `mods` folder is the usual install. The runner itself is not modified.
 - Unsigned. Use at your own risk. Not affiliated with Rockstar Games or skuza.
 
 ## My other mods

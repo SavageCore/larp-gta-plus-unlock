@@ -3,12 +3,15 @@ Standalone native mod that unlocks local GTA+ membership in the supported title 
 ## Install
 
 1. Download `gta_plus_unlock.dll` below.
-2. Copy it into the `mods` folder next to the runner executable:
+2. Copy it into the `mods` folder of the runner you use:
    `<runner>\mods\gta_plus_unlock.dll`
    (for example beside `vodka.exe`). Create `mods` if it does not exist.
-3. Start the game through the runner as usual.
+3. Start the game as usual.
 
 To remove it, delete the DLL from `mods`.
+
+Works with any runner that loads mod DLLs into the game process (VODKA, LarpCity,
+Kelvaroq and others); the mod changes the title's own code in memory, not the runner.
 
 If your runner already has the built-in GTA+ Unlock option (it writes `LARP_GTA_PLUS`), this mod steps aside and the built-in option decides.
 
