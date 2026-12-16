@@ -24,6 +24,13 @@ To remove it, delete the DLL from `mods`.
 If your runner already has the built-in GTA+ Unlock option (it writes `LARP_GTA_PLUS`),
 this mod steps aside and the built-in option decides.
 
+## My other mods
+
+- [Exit Game](https://github.com/SavageCore/larp-exit-game): shows the pause menu's Exit
+  Game item and makes it quit the title to the desktop.
+- [Quicksave](https://github.com/SavageCore/larp-quicksave): F5 quick save and F6 quick
+  load for the title without opening the pause menu.
+
 ## Verify the download
 
 Each release ships `gta_plus_unlock.dll.sha256` beside the DLL:
@@ -92,11 +99,6 @@ the DLL and the checksum file.
 - It works wherever a DLL can be loaded into the process that maps the supported image;
   a runner's `mods` folder is the usual install. The runner itself is not modified.
 - Unsigned. Use at your own risk. Not affiliated with Rockstar Games or skuza.
-
-## My other mods
-
-- [Exit Game](https://github.com/SavageCore/larp-exit-game): shows the pause menu's Exit
-  Game item and makes it quit the title to the desktop.
 
 ## Credits
 
