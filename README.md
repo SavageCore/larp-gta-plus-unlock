@@ -91,6 +91,11 @@ the DLL and the checksum file.
   the runner's `mods` folder is the supported install.
 - Unsigned. Use at your own risk. Not affiliated with Rockstar Games or skuza.
 
+## My other mods
+
+- [Exit Game](https://github.com/SavageCore/larp-exit-game): shows the pause menu's Exit
+  Game item and makes it quit the title to the desktop.
+
 ## Credits
 
 The GTA+ unlock implementation is by [BingYanchi](https://github.com/BingYanchi), as
