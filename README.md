@@ -1,6 +1,6 @@
 # GTA+ Unlock
 
-A standalone native mod for LARP-based runners (VODKA, LarpCity and other forks) that
+A standalone native mod for VIctory/LARP-based runners (VODKA, LarpCity and other forks) that
 makes the title's local GTA+ membership checks report an active membership. It is a DLL:
 the runner loads every `.dll` and `.asi` in its `mods` folder before the title starts.
 
