@@ -30,6 +30,8 @@ this mod steps aside and the built-in option decides.
   Game item and makes it quit the title to the desktop.
 - [Quicksave](https://github.com/SavageCore/larp-quicksave): F5 quick save and F6 quick
   load for the title without opening the pause menu.
+- [RSG Account](https://github.com/SavageCore/larp-rsg-account): makes the Rockstar
+  Account Linking Reward report as owned.
 
 ## Verify the download
 
