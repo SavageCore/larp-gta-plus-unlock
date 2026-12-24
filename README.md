@@ -104,6 +104,9 @@ the DLL and the checksum file.
 
 ## Credits
 
+Original PR: [skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582) — the GTA+
+Unlock option.
+
 The GTA+ unlock implementation is by [BingYanchi](https://github.com/BingYanchi), as
 contributed in [skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582#issuecomment-7742037727).
 This repository packages it as a standalone DLL with a CI-built release.
