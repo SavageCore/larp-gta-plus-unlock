@@ -13,6 +13,7 @@
 //! refused rather than broken. There is no instruction decoder and no
 //! relocation: both prologues are pushes and a stack adjustment.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use core::slice;
@@ -64,6 +65,11 @@ pub enum DetourError {
     NoRoomNearby,
     /// A page or the target could not be made writable or executable.
     Protect,
+    /// The instruction cache could not be flushed after writing code.
+    Flush,
+    /// The jump was written but the original bytes could not be restored;
+    /// the detour may still be active.
+    RollbackFailed,
 }
 
 /// A detour written into a nearby page but not yet in place.
@@ -73,6 +79,12 @@ pub struct Prepared {
     len: usize,
     relay: usize,
     trampoline: usize,
+    /// The target's original bytes, kept so [`Prepared::rollback`] can put
+    /// them back.
+    displaced: [u8; MAX_DISPLACED],
+    /// The target's protection before commit made it writable; 0 until
+    /// commit has run. `Cell` because commit takes `&self`.
+    protect: Cell<u32>,
 }
 
 /// Checks `displaced` against the code at `target`, and writes the relay and
@@ -121,14 +133,24 @@ pub unsafe fn prepare(
         if VirtualProtect(page as *const c_void, PAGE, PAGE_EXECUTE_READ, &mut old) == 0 {
             return Err(DetourError::Protect);
         }
-        FlushInstructionCache(GetCurrentProcess(), page as *const c_void, written);
+        if FlushInstructionCache(GetCurrentProcess(), page as *const c_void, written) == 0 {
+            return Err(DetourError::Flush);
+        }
     }
-    Ok(Prepared { target, len, relay, trampoline })
+    let mut saved = [0u8; MAX_DISPLACED];
+    saved[..len].copy_from_slice(displaced);
+    Ok(Prepared { target, len, relay, trampoline, displaced: saved, protect: Cell::new(0) })
 }
 
 impl Prepared {
     /// Puts the jump in place and publishes the trampoline in `original`
     /// before the hook can be reached.
+    ///
+    /// Every step is checked. A failure before the jump is written leaves
+    /// the target untouched; a failure after it (restoring protection or
+    /// flushing the instruction cache) undoes the jump with
+    /// [`Prepared::rollback`] before returning, so an `Err` other than
+    /// [`DetourError::RollbackFailed`] means no change remains in place.
     pub fn commit(&self, original: &AtomicUsize) -> Result<(), DetourError> {
         let jump = i32::try_from(self.relay as i64 - (self.target as i64 + 5))
             .map_err(|_| DetourError::NoRoomNearby)?;
@@ -144,16 +166,118 @@ impl Prepared {
             {
                 return Err(DetourError::Protect);
             }
+            self.protect.set(old);
             original.store(self.trampoline, Ordering::Release);
             let entry = slice::from_raw_parts_mut(self.target as *mut u8, self.len);
             entry[0] = 0xE9;
             entry[1..5].copy_from_slice(&jump.to_le_bytes());
             entry[5..].fill(0xcc);
-            VirtualProtect(self.target as *const c_void, self.len, old, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), self.target as *const c_void, self.len);
+            let mut current = 0u32;
+            if VirtualProtect(self.target as *const c_void, self.len, old, &mut current) == 0 {
+                return Err(match self.rollback(original) {
+                    Ok(()) => DetourError::Protect,
+                    Err(_) => DetourError::RollbackFailed,
+                });
+            }
+            if FlushInstructionCache(GetCurrentProcess(), self.target as *const c_void, self.len)
+                == 0
+            {
+                return Err(match self.rollback(original) {
+                    Ok(()) => DetourError::Flush,
+                    Err(_) => DetourError::RollbackFailed,
+                });
+            }
         }
         Ok(())
     }
+
+    /// Undoes [`Prepared::commit`]: restores the original bytes, clears
+    /// `original`, and restores the target's original protection, checking
+    /// every step. The relay/trampoline page is left allocated but
+    /// unreachable once the target bytes are back.
+    ///
+    /// The caller keeps prepare's contract: no thread is executing the
+    /// target or the hook while this runs.
+    pub fn rollback(&self, original: &AtomicUsize) -> Result<(), DetourError> {
+        // SAFETY: the target is mapped code of `len` bytes, by prepare's contract.
+        unsafe {
+            let mut old = 0u32;
+            if VirtualProtect(
+                self.target as *const c_void,
+                self.len,
+                PAGE_EXECUTE_READWRITE,
+                &mut old,
+            ) == 0
+            {
+                return Err(DetourError::Protect);
+            }
+            // Commit's saved protection wins: if restoring it failed
+            // there, the page may still be writable and `old` would
+            // wrongly be the writable value.
+            let restore = match self.protect.get() {
+                0 => old,
+                saved => saved,
+            };
+            ptr::copy_nonoverlapping(
+                self.displaced.as_ptr(),
+                self.target as *mut u8,
+                self.len,
+            );
+            original.store(0, Ordering::Release);
+            let mut current = 0u32;
+            if VirtualProtect(self.target as *const c_void, self.len, restore, &mut current) == 0
+            {
+                return Err(DetourError::Protect);
+            }
+            if FlushInstructionCache(GetCurrentProcess(), self.target as *const c_void, self.len)
+                == 0
+            {
+                return Err(DetourError::Flush);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The outcome of committing a pair of detours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairError {
+    /// Nothing remains in place: either nothing was committed, or the
+    /// first detour was rolled back after the second failed.
+    Failed(DetourError),
+    /// A detour may still be in place because rolling it back failed.
+    RollbackFailed(DetourError),
+}
+
+fn pair_error(error: DetourError) -> PairError {
+    match error {
+        DetourError::RollbackFailed => PairError::RollbackFailed(error),
+        error => PairError::Failed(error),
+    }
+}
+
+/// Commits `first`, then `second`. If the second commit fails, the first
+/// detour is rolled back, so a failure leaves both targets as they were
+/// unless a rollback itself fails (see [`PairError::RollbackFailed`]).
+pub fn commit_pair(
+    first: &Prepared,
+    first_original: &AtomicUsize,
+    second: &Prepared,
+    second_original: &AtomicUsize,
+) -> Result<(), PairError> {
+    first.commit(first_original).map_err(pair_error)?;
+    if let Err(error) = second.commit(second_original) {
+        let second_may_remain = matches!(error, DetourError::RollbackFailed);
+        // Best effort even when the second detour may remain: the pair is
+        // only consistent with both gone or both in place.
+        let first_rolled_back = first.rollback(first_original).is_ok();
+        return Err(if second_may_remain || !first_rolled_back {
+            PairError::RollbackFailed(error)
+        } else {
+            PairError::Failed(error)
+        });
+    }
+    Ok(())
 }
 
 /// A zeroed, read/write page within a 32-bit jump of `target`.
@@ -226,6 +350,92 @@ mod tests {
         // SAFETY: as above.
         assert_eq!(unsafe { function(7) }, 8);
         assert_eq!(unsafe { function(u32::MAX) }, 0);
+    }
+
+    // Each test below uses its own hook and original slot, so the tests
+    // can run in parallel without stepping on each other's detours.
+    static ROLLBACK_FORWARD: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn plus_one_rollback(value: u32) -> u32 {
+        // SAFETY: commit publishes the trampoline before the hook is reachable.
+        let original: unsafe extern "system" fn(u32) -> u32 =
+            unsafe { transmute(ROLLBACK_FORWARD.load(Ordering::Acquire)) };
+        // SAFETY: the same signature as the function it stands in for.
+        unsafe { original(value) }.wrapping_add(1)
+    }
+
+    static PAIR_FORWARD: AtomicUsize = AtomicUsize::new(0);
+    static PAIR_SECOND_FORWARD: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "system" fn plus_one_pair(value: u32) -> u32 {
+        // SAFETY: commit publishes the trampoline before the hook is reachable.
+        let original: unsafe extern "system" fn(u32) -> u32 =
+            unsafe { transmute(PAIR_FORWARD.load(Ordering::Acquire)) };
+        // SAFETY: the same signature as the function it stands in for.
+        unsafe { original(value) }.wrapping_add(1)
+    }
+
+    const MEM_RELEASE: u32 = 0x8000;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualFree(address: *mut c_void, size: usize, free_type: u32) -> i32;
+    }
+
+    /// push rsi; sub rsp, 20h; mov eax, ecx; add rsp, 20h; pop rsi; ret
+    const IDENTITY: [u8; 13] = [
+        0x56, 0x48, 0x83, 0xec, 0x20, 0x89, 0xc8, 0x48, 0x83, 0xc4, 0x20, 0x5e, 0xc3,
+    ];
+
+    #[test]
+    fn rollback_restores_target_and_clears_original() {
+        let target = code_page(&IDENTITY);
+        // SAFETY: the page holds this function's exact code.
+        let function: unsafe extern "system" fn(u32) -> u32 = unsafe { transmute(target) };
+        // SAFETY: the page holds the named whole instructions; hook has the same signature.
+        let prepared =
+            unsafe { prepare(target, &IDENTITY[..5], plus_one_rollback as *const () as usize) }
+                .unwrap();
+        prepared.commit(&ROLLBACK_FORWARD).unwrap();
+        // SAFETY: as above.
+        assert_eq!(unsafe { function(7) }, 8);
+
+        prepared.rollback(&ROLLBACK_FORWARD).unwrap();
+        // SAFETY: as above; the original bytes are back in place.
+        assert_eq!(unsafe { function(7) }, 7);
+        assert_eq!(ROLLBACK_FORWARD.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn second_commit_failure_rolls_back_first() {
+        let first_target = code_page(&IDENTITY);
+        let second_target = code_page(&IDENTITY);
+        // SAFETY: the page holds this function's exact code.
+        let first_function: unsafe extern "system" fn(u32) -> u32 =
+            unsafe { transmute(first_target) };
+        // SAFETY: both pages hold the named whole instructions; hooks have the same signature.
+        let first = unsafe {
+            prepare(first_target, &IDENTITY[..5], plus_one_pair as *const () as usize)
+        }
+        .unwrap();
+        let second = unsafe {
+            prepare(second_target, &IDENTITY[..5], plus_one_pair as *const () as usize)
+        }
+        .unwrap();
+        // Freeing the second target makes its commit fail at making the
+        // target writable, after the first detour is already in place.
+        // SAFETY: a private page allocated by code_page and no longer used.
+        let freed = unsafe { VirtualFree(second_target as *mut c_void, 0, MEM_RELEASE) };
+        assert_ne!(freed, 0);
+
+        let error =
+            commit_pair(&first, &PAIR_FORWARD, &second, &PAIR_SECOND_FORWARD).unwrap_err();
+        assert_eq!(error, PairError::Failed(DetourError::Protect));
+        // The first detour was rolled back: original bytes and slot restored.
+        // SAFETY: as above.
+        assert_eq!(unsafe { first_function(7) }, 7);
+        assert_eq!(PAIR_FORWARD.load(Ordering::Acquire), 0);
+        assert_eq!(PAIR_SECOND_FORWARD.load(Ordering::Acquire), 0);
     }
 
     #[test]

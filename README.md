@@ -60,8 +60,11 @@ The DLL is unsigned, so Windows SmartScreen may warn; the hash is the check.
 - For each loaded module it checks the PE header's `SizeOfImage` and the bytes at two
   RVAs against the known prologues. The check is name-agnostic: any loader that maps the
   supported image as a module is recognized.
+- The notification callback only records a matching base; an installer thread then
+  installs the detours outside the loader lock, because Microsoft warns against calling
+  into other modules from that callback.
 - On a match it installs two inline detours (relay plus trampoline), each validated
-  against the image first:
+  against the image first, and rolls the first one back if the second fails to install:
   - the GTA+ membership query returns an active status for membership kind `0`;
   - the product-status query returns an active status for product key `0x24fbbfb7`;
   - every other argument is forwarded to the original function unchanged.

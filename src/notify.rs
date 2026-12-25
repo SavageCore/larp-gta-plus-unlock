@@ -1,8 +1,10 @@
 //! The load-time entry: when the runner's own GTA+ setting is absent, watch
-//! for the title image and hand it to [`crate::gta_plus`].
+//! for the title image and hand it to [`crate::gta_plus`] on a worker
+//! thread, never from the loader notification callback itself.
 
 use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::{gta_plus, image};
 
@@ -24,7 +26,19 @@ unsafe extern "system" {
         written: *mut u32,
         overlapped: *mut c_void,
     ) -> i32;
+    fn CreateThread(
+        attributes: *mut c_void,
+        stack_size: usize,
+        start: Option<Worker>,
+        parameter: *mut c_void,
+        flags: u32,
+        thread_id: *mut u32,
+    ) -> Handle;
+    fn CloseHandle(handle: Handle) -> i32;
+    fn Sleep(milliseconds: u32);
 }
+
+type Worker = unsafe extern "system" fn(*mut c_void) -> u32;
 
 #[allow(dead_code)] // the fields document the loader's record; only dll_base is read
 #[repr(C)]
@@ -95,6 +109,52 @@ fn runner_owns_setting() -> bool {
     }) > 0
 }
 
+/// Base of a matching title image waiting for the installer thread;
+/// 0 = none seen yet. Written by the loader notification callback (its
+/// only side effect) and by `init` for an already-mapped title.
+static PENDING_TITLE: AtomicUsize = AtomicUsize::new(0);
+static WORKER_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Starts the installer thread once; false when it could not be created.
+fn start_worker() -> bool {
+    if WORKER_STARTED.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    // SAFETY: the worker needs no parameter and runs for the process's life.
+    let thread = unsafe {
+        CreateThread(ptr::null_mut(), 0, Some(install_worker), ptr::null_mut(), 0, ptr::null_mut())
+    };
+    if thread.is_null() {
+        WORKER_STARTED.store(false, Ordering::Release);
+        return false;
+    }
+    // SAFETY: a handle just returned by CreateThread; closing it does not
+    // stop the thread, which the loader keeps running.
+    unsafe {
+        CloseHandle(thread);
+    }
+    true
+}
+
+/// Waits for a matching title base, then installs the detours off the
+/// loader path and exits. Polling at 10 ms keeps the notification
+/// callback free of any call into another module (see [`notification`]);
+/// if the title never loads the thread simply keeps polling, which costs
+/// a 100 Hz wakeup in a process that is about to run the title anyway.
+unsafe extern "system" fn install_worker(_parameter: *mut c_void) -> u32 {
+    loop {
+        let base = PENDING_TITLE.load(Ordering::Acquire);
+        if base != 0 {
+            gta_plus::install_once(base);
+            return 0;
+        }
+        // SAFETY: a constant duration; no pointer involved.
+        unsafe {
+            Sleep(10);
+        }
+    }
+}
+
 /// CRT constructor: runs when the runner loads this DLL from `mods`.
 ///
 /// # Safety
@@ -115,12 +175,24 @@ pub unsafe extern "C" fn init() {
         say("GTA+ unlock: loader notifications unavailable; no hooks installed.");
         return;
     }
+    // Installation runs on the worker thread, outside the loader lock;
+    // this constructor only hands it bases to install.
+    if !start_worker() {
+        say("GTA+ unlock: could not start installer thread; no hooks installed.");
+        return;
+    }
     // A host that loads mods after the title is already mapped: check now.
     if let Some(base) = image::matching_title_image() {
-        gta_plus::install_once(base);
+        PENDING_TITLE.store(base, Ordering::Release);
     }
 }
 
+/// Loader notification callback. Microsoft warns that it is unsafe for
+/// this callback to call functions in any other module: it runs before
+/// dynamic linking of the loaded DLL takes place, under the loader lock.
+/// So it only does this module's own work — reads the image bytes and
+/// records a matching base for the installer thread, which does the
+/// hooking and logging later, off the loader path.
 unsafe extern "system" fn notification(
     reason: u32,
     data: *const LdrDllNotificationData,
@@ -132,7 +204,7 @@ unsafe extern "system" fn notification(
     // SAFETY: the loader passes a valid record for the duration of the call.
     let base = unsafe { (*data).dll_base } as usize;
     if image::matches_title(base) {
-        gta_plus::install_once(base);
+        PENDING_TITLE.store(base, Ordering::Release);
     }
 }
 

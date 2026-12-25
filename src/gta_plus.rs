@@ -3,7 +3,7 @@
 use core::mem::transmute;
 use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-use crate::detour::{self, DetourError};
+use crate::detour::{self, PairError};
 use crate::notify::say;
 
 /// The membership kind the title asks about for GTA+.
@@ -66,25 +66,38 @@ pub fn install_once(base: usize) {
             STATE.store(2, Ordering::Release);
             say("GTA+ unlock: detours installed; local GTA+ membership is active.");
         }
-        Err(_) => {
+        Err(PairError::RollbackFailed(_)) => {
+            STATE.store(3, Ordering::Release);
+            say(concat!(
+                "GTA+ unlock: could not install detours; ",
+                "rollback failed, a detour may still be active."
+            ));
+        }
+        Err(PairError::Failed(_)) => {
             STATE.store(3, Ordering::Release);
             say("GTA+ unlock: could not install detours; no changes made.");
         }
     }
 }
 
-unsafe fn install(base: usize) -> Result<(), DetourError> {
+unsafe fn install(base: usize) -> Result<(), PairError> {
     let membership_target = base.wrapping_add(MEMBERSHIP_RVA);
     let product_target = base.wrapping_add(PRODUCT_STATUS_RVA);
     // Build both before either is in place: a failure leaves the image as it was.
     // SAFETY: mapped image entries, by the caller's contract.
     let membership = unsafe {
         detour::prepare(membership_target, &MEMBERSHIP_ENTRY, membership as *const () as usize)
-    }?;
+    }
+    .map_err(PairError::Failed)?;
     let product = unsafe {
         detour::prepare(product_target, &PRODUCT_STATUS_ENTRY, product_status as *const () as usize)
-    }?;
-    membership.commit(&ORIGINAL_MEMBERSHIP)?;
-    product.commit(&ORIGINAL_PRODUCT_STATUS)?;
-    Ok(())
+    }
+    .map_err(PairError::Failed)?;
+    // If the second commit fails, the first detour is rolled back.
+    detour::commit_pair(
+        &membership,
+        &ORIGINAL_MEMBERSHIP,
+        &product,
+        &ORIGINAL_PRODUCT_STATUS,
+    )
 }
