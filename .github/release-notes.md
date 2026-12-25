@@ -1,5 +1,14 @@
 Standalone native mod that unlocks local GTA+ membership in the supported title build.
 
+## What's changed in v0.1.1
+
+- Detours are now installed by a worker thread instead of inside the loader
+  notification callback, which Microsoft warns against calling other modules from.
+- If installing the second detour fails, the first is rolled back, and the log
+  message says so accurately.
+- Memory-protection restore and instruction-cache flush failures are now checked
+  instead of ignored.
+
 ## Install
 
 1. Download `gta_plus_unlock.dll` below.
