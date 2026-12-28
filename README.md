@@ -2,9 +2,8 @@
 
 A standalone native mod for the title that makes its local GTA+ membership checks report
 an active membership. It is a DLL and works on the title's own code in memory, so it does
-not depend on the runner that launched the game: VODKA, LarpCity,
-[Kelvaroq](https://github.com/fablinoo/kelvaroq) and other runners all work, as does any
-loader that puts the DLL in the game process.
+not depend on the runner that launched the game: Larp More Better, qfv, Tequila, VODKA
+and other runners all work, as does any loader that puts the DLL in the game process.
 
 This is the standalone form of the GTA+ Unlock option from
 [skuza-oss/vodka#582](https://github.com/skuza-oss/vodka/pull/582), so it can be used
