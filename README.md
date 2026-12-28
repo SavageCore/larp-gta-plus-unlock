@@ -32,6 +32,8 @@ this mod steps aside and the built-in option decides.
   load for the title without opening the pause menu.
 - [RSG Account](https://github.com/SavageCore/larp-rsg-account): makes the Rockstar
   Account Linking Reward report as owned.
+- [Date Format](https://github.com/SavageCore/larp-date-format): adds Date Format and
+  Year Format rows below Clock Format and shows save dates with the full year.
 
 ## Verify the download
 
